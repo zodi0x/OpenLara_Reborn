@@ -1,6 +1,6 @@
 # OpenLara Reborn
 
-**A modernized classic Tomb Raider engine build for newer Android phones, maintained by [Zodi0x](https://github.com/Ishanxx/OpenLara_Reborn).**
+**A modernized classic Tomb Raider engine build for newer Android phones, maintained by [Zodi0x](https://github.com/zodi0x/OpenLara_Reborn).**
 
 Built on top of the incredible **[OpenLara](https://github.com/XProger/OpenLara)** engine by **Timur "XProger" Gagiev** and its contributors.
 
@@ -110,7 +110,7 @@ The rest of the multi-platform engine source under `src/platform/` remains intac
 
 ## Credits & Attribution
 
-**OpenLara Reborn** is maintained and rebranded for modern Android devices by **Zodi0x** ([Ishanxx/OpenLara_Reborn](https://github.com/Ishanxx/OpenLara_Reborn)).
+**OpenLara Reborn** is maintained and rebranded for modern Android devices by **Zodi0x** ([zodi0x/OpenLara_Reborn](https://github.com/zodi0x/OpenLara_Reborn)).
 
 Full credit for the original engine goes to:
 - **Timur "XProger" Gagiev** — creator and lead author of **[OpenLara](https://github.com/XProger/OpenLara)**
