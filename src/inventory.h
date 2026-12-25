@@ -149,7 +149,7 @@ static const OptionItem optDetail[] = {
 #endif
 #ifdef INV_STEREO
     OptionItem( OptionItem::TYPE_PARAM,  STR_OPT_DETAIL_STEREO,   SETTINGS( detail.stereo    ), STR_NO_STEREO, 0, 
-    #if defined(_OS_WIN) || defined(_OS_ANDROID)
+    #if defined(VR_SUPPORT)
         4 /* with VR option */
     #else
         3 /* without VR support */

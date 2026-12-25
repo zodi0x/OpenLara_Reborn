@@ -1,0 +1,18 @@
+<resources>
+    <color name="bg_dark">#12100E</color>
+    <color name="surface_card">#1E1A16</color>
+    <color name="surface_stroke">#332B24</color>
+    <color name="surface_code">#15120F</color>
+    <color name="accent_amber">#D8943A</color>
+    <color name="accent_amber_pressed">#B67827</color>
+    <color name="accent_amber_disabled">#4E3C26</color>
+    <color name="btn_secondary">#2D2620</color>
+    <color name="btn_secondary_pressed">#3D342C</color>
+    <color name="text_primary">#F4EFE9</color>
+    <color name="text_secondary">#B8ADA1</color>
+    <color name="text_on_accent">#18120B</color>
+    <color name="status_ok_bg">#1C3826</color>
+    <color name="status_ok_text">#7CE29B</color>
+    <color name="status_warn_bg">#3D2B16</color>
+    <color name="status_warn_text">#F6BE6E</color>
+</resources>

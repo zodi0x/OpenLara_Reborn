@@ -10,11 +10,9 @@
 
 #include "game.h"
 
-JavaVM *jvm;
-
 #define JNI_METHOD(return_type, method_name) \
   JNIEXPORT return_type JNICALL              \
-      Java_org_xproger_openlara_Wrapper_##method_name
+      Java_com_zodi0x_openlara_Wrapper_##method_name
 
 // timing
 time_t startTime;
@@ -116,21 +114,9 @@ void osJoyVibrate(int index, float L, float R) {
     //
 }
 
-void osToggleVR(bool enable) {
-    JNIEnv *jniEnv;
-    jvm->AttachCurrentThread(&jniEnv, NULL);
-
-    jboolean  v = enable;
-    jclass    c = jniEnv->FindClass("org/xproger/openlara/MainActivity");
-    jmethodID m = jniEnv->GetStaticMethodID(c, "toggleVR", "(Z)V");
-    jniEnv->CallStaticVoidMethod(c, m, v);
-}
-
 extern "C" {
 
 JNI_METHOD(void, nativeInit)(JNIEnv* env, jobject obj, jstring jcontentDir, jstring jcacheDir, jint langId) {
-    env->GetJavaVM(&jvm);
-
     timeval t;
     gettimeofday(&t, NULL);
     startTime = t.tv_sec;	
@@ -237,37 +223,6 @@ JNI_METHOD(void, nativeTouch)(JNIEnv* env, jobject obj, jint id, jint state, jfl
     Input::setPos(key, vec2(x, y));
     if (state == 1 || state == 2)
         Input::setDown(key, state == 2);
-}
-
-JNI_METHOD(void, nativeSetVR)(JNIEnv* env, jobject obj, jboolean enabled) {
-    Core::Settings settings = Core::settings;
-    settings.detail.stereo = enabled ? Core::Settings::STEREO_VR : Core::Settings::STEREO_OFF;
-    Game::level->applySettings(settings);
-}
-
-JNI_METHOD(void, nativeSetHead)(JNIEnv* env, jobject obj, jfloatArray head) {
-    jfloat *mHead = env->GetFloatArrayElements(head, NULL);
-    memcpy(&Input::hmd.head, mHead, sizeof(float) * 16);
-    Input::hmd.head = Input::hmd.head.inverseOrtho();
-    env->ReleaseFloatArrayElements(head, mHead, 0);
-}
-
-JNI_METHOD(void, nativeSetEye)(JNIEnv* env, jobject obj, jint eye, jfloatArray proj, jfloatArray view) {
-    Core::eye = float(eye);
-    if (eye == 0) return;
-    eye = eye == -1 ? 0 : 1;
-
-    jfloat *mProj = env->GetFloatArrayElements(proj, NULL);
-    jfloat *mView = env->GetFloatArrayElements(view, NULL);
-
-    memcpy(&Input::hmd.proj[eye], mProj, sizeof(float) * 16);
-    memcpy(&Input::hmd.eye[eye],  mView, sizeof(float) * 16);
-
-    Input::hmd.eye[eye].setPos(Input::hmd.eye[eye].getPos() * ONE_METER);
-    Input::hmd.eye[eye] = Input::hmd.eye[eye].inverseOrtho();
-
-    env->ReleaseFloatArrayElements(proj, mProj, 0);
-    env->ReleaseFloatArrayElements(view, mView, 0);
 }
 
 JNI_METHOD(void, nativeSoundState)(JNIEnv* env, jobject obj, jboolean active) {

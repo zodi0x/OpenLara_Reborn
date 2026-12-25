@@ -1,11 +1,15 @@
-package org.xproger.openlara;
+package com.zodi0x.openlara;
 
 import java.util.ArrayList;
 import java.util.Locale;
 
 import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.opengl.GLSurfaceView;
 import android.os.Bundle;
-import android.os.Environment;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -14,21 +18,10 @@ import android.view.View.OnGenericMotionListener;
 import android.view.View.OnKeyListener;
 import android.view.View.OnTouchListener;
 
-import com.google.vr.sdk.base.Eye;
-import com.google.vr.sdk.base.GvrActivity;
-import com.google.vr.sdk.base.GvrView;
-import com.google.vr.sdk.base.HeadTransform;
-import com.google.vr.sdk.base.Viewport;
-
-public class MainActivity extends GvrActivity implements OnTouchListener, OnKeyListener, OnGenericMotionListener {
-    static GvrView gvrView;
-
+public class MainActivity extends Activity implements OnTouchListener, OnKeyListener, OnGenericMotionListener {
+    private GLSurfaceView glSurfaceView;
     private Wrapper wrapper;
-    private ArrayList joyList = new ArrayList();
-
-    public static void toggleVR(boolean enable) {
-        gvrView.setStereoModeEnabled(enable);
-    }
+    private ArrayList<Integer> joyList = new ArrayList<>();
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
@@ -48,11 +41,17 @@ public class MainActivity extends GvrActivity implements OnTouchListener, OnKeyL
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        //GLSurfaceView view = new GLSurfaceView(this);
-        final GvrView view = new GvrView(this);
-        view.setEGLContextClientVersion(2);
+        if (!GameFiles.hasStoragePermission(this)
+                || !GameFiles.scan(GameFiles.getGameDir()).hasAnyGame()) {
+            startActivity(new Intent(this, SetupActivity.class));
+            finish();
+            return;
+        }
+
+        GLSurfaceView view = new GLSurfaceView(this);
+        view.setEGLContextClientVersion(3);
         view.setEGLConfigChooser(8, 8, 8, 8, 16, 8);
-        //view.setPreserveEGLContextOnPause(true);
+        view.setPreserveEGLContextOnPause(true);
         view.setRenderer(wrapper = new Wrapper());
 
         view.setFocusable(true);
@@ -61,32 +60,14 @@ public class MainActivity extends GvrActivity implements OnTouchListener, OnKeyL
         view.setOnTouchListener(this);
         view.setOnGenericMotionListener(this);
         view.setOnKeyListener(this);
-        view.setTransitionViewEnabled(false);
-
-//        if (view.setAsyncReprojectionEnabled(true))
-//            AndroidCompat.setSustainedPerformanceMode(this, true);
-
-        //AndroidCompat.setVrModeEnabled(this, false);
-        view.setStereoModeEnabled(false);
-        view.setDistortionCorrectionEnabled(true);
-
-        view.setOnCloseButtonListener(new Runnable() {
-            @Override
-            public void run() {
-                view.setStereoModeEnabled(false);
-                wrapper.toggleVR = true;
-            }
-        });
-
-        setGvrView(view);
 
         setContentView(view);
 
-        gvrView = view;
+        glSurfaceView = view;
 
         try {
-            String content = getExternalFilesDir(null).getAbsolutePath();
-            wrapper.onCreate(content + "/", getCacheDir().getAbsolutePath() + "/");
+            GameFiles.ensureGameDir();
+            wrapper.onCreate(GameFiles.getGameDirPathWithSlash(), getCacheDir().getAbsolutePath() + "/");
         } catch (Exception e) {
             e.printStackTrace();
             finish();
@@ -95,20 +76,32 @@ public class MainActivity extends GvrActivity implements OnTouchListener, OnKeyL
 
     @Override
     protected void onDestroy() {
+        if (wrapper != null) {
+            wrapper.onDestroy();
+        }
         super.onDestroy();
-        wrapper.onDestroy();
     }
 
     @Override
     protected void onPause() {
+        if (wrapper != null) {
+            wrapper.onPause();
+        }
+        if (glSurfaceView != null) {
+            glSurfaceView.onPause();
+        }
         super.onPause();
-        wrapper.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        wrapper.onResume();
+        if (glSurfaceView != null) {
+            glSurfaceView.onResume();
+        }
+        if (wrapper != null) {
+            wrapper.onResume();
+        }
     }
 
     @Override
@@ -150,9 +143,11 @@ public class MainActivity extends GvrActivity implements OnTouchListener, OnKeyL
 
     @Override
     public boolean onGenericMotion(View v, MotionEvent event) {
-        int src = event.getDevice().getSources();
+        InputDevice device = event.getDevice();
+        if (device == null) return false;
+        int src = device.getSources();
 
-        if (isGamepad(event.getDevice().getSources())) {
+        if (isGamepad(src)) {
             int index = getJoyIndex(event.getDeviceId());
         // axis
             wrapper.onTouch(index, -3, event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y));
@@ -201,15 +196,14 @@ public class MainActivity extends GvrActivity implements OnTouchListener, OnKeyL
         }
 
         boolean isDown = event.getAction() == KeyEvent.ACTION_DOWN;
-        int index = btn < 0 ? getJoyIndex(event.getDevice().getId()) : 0;
+        InputDevice device = event.getDevice();
+        int index = (btn < 0 && device != null) ? getJoyIndex(device.getId()) : 0;
         wrapper.onTouch(index, isDown ? -2 : -1, btn, 0);
         return true;
     }
 
     static {
         System.loadLibrary("game");
-//      System.loadLibrary("gvr");
-//        System.load("/storage/emulated/0/libMGD.so");
     }
 }
 
@@ -224,23 +218,19 @@ class Touch {
     }
 }
 
-class Wrapper implements GvrView.StereoRenderer {
+class Wrapper implements GLSurfaceView.Renderer {
     public static native void nativeInit(String contentDir, String cacheDir, int langId);
     public static native void nativeFree();
     public static native void nativeReset();
     public static native void nativeResize(int x, int y, int w, int h);
     public static native void nativeUpdate();
-    public static native void nativeSetVR(boolean enabled);
-    public static native void nativeSetHead(float head[]);
-    public static native void nativeSetEye(int eye, float proj[], float view[]);
     public static native void nativeFrameBegin();
     public static native void nativeFrameEnd();
     public static native void nativeFrameRender();
     public static native void nativeTouch(int id, int state, float x, float y);
     public static native void nativeSoundState(boolean active);
 
-    Boolean ready = false;
-    Boolean toggleVR = false;
+    volatile boolean ready = false;
     private String contentDir;
     private String cacheDir;
     private ArrayList<Touch> touch = new ArrayList<>();
@@ -251,7 +241,10 @@ class Wrapper implements GvrView.StereoRenderer {
     }
 
     void onDestroy() {
-        nativeFree();
+        if (ready) {
+            ready = false;
+            nativeFree();
+        }
     }
 
     void onPause() {
@@ -274,7 +267,7 @@ class Wrapper implements GvrView.StereoRenderer {
     }
 
     @Override
-    public void onSurfaceChanged(int width, int height) {
+    public void onSurfaceChanged(GL10 gl, int width, int height) {
         nativeResize(0, 0, width, height);
     }
 
@@ -314,7 +307,7 @@ class Wrapper implements GvrView.StereoRenderer {
     }
 
     @Override
-    public void onSurfaceCreated(EGLConfig config) {
+    public void onSurfaceCreated(GL10 gl, EGLConfig config) {
         if (!ready) {
             nativeInit(contentDir, cacheDir, getLanguage());
             nativeSoundState(true);
@@ -323,12 +316,7 @@ class Wrapper implements GvrView.StereoRenderer {
     }
 
     @Override
-    public void onRendererShutdown() {
-        //
-    }
-
-    @Override
-    public void onNewFrame(HeadTransform headTransform) {
+    public void onDrawFrame(GL10 gl) {
         synchronized (this) {
             for (int i = 0; i < touch.size(); i++) {
                 Touch t = touch.get(i);
@@ -337,36 +325,9 @@ class Wrapper implements GvrView.StereoRenderer {
             touch.clear();
         }
 
-        if (toggleVR) {
-            nativeSetVR(false);
-            toggleVR = false;
-        }
-
-        float view[] = headTransform.getHeadView();
-        nativeSetHead(view);
-
         nativeUpdate();
         nativeFrameBegin();
-    }
-
-    @Override
-    public void onDrawEye(Eye eye) {
-        float proj[] = eye.getPerspective(8.0f, 32.0f * 1024.0f);
-        float view[] = eye.getEyeView();
-
-        int index = 0;
-        if (eye.getType() == Eye.Type.LEFT)  index = -1;
-        if (eye.getType() == Eye.Type.RIGHT) index = +1;
-
-        nativeSetEye(index, proj, view);
-
-        nativeResize(eye.getViewport().x, eye.getViewport().y, eye.getViewport().width, eye.getViewport().height);
         nativeFrameRender();
-    }
-
-    @Override
-    public void onFinishFrame(Viewport viewport) {
-        nativeResize(viewport.x, viewport.y, viewport.width, viewport.height);
         nativeFrameEnd();
     }
 }

@@ -63,7 +63,7 @@
 #ifdef _OS_ANDROID
     #include <android/log.h>
     #undef LOG
-    #define LOG(...) __android_log_print(ANDROID_LOG_INFO,"OpenLara",__VA_ARGS__)
+    #define LOG(...) __android_log_print(ANDROID_LOG_INFO,"OpenLaraReborn",__VA_ARGS__)
 #endif
 
 

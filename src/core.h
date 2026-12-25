@@ -59,7 +59,6 @@
     #define _GAPI_GLES  1
     //#define _GAPI_VULKAN
 
-    #define VR_SUPPORT
     #define INV_QUALITY
     #define INV_STEREO
 #elif __SDL2__
