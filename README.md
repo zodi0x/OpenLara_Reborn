@@ -4,7 +4,8 @@
 
 Built on top of the incredible **[OpenLara](https://github.com/XProger/OpenLara)** engine by **Timur "XProger" Gagiev** and its contributors.
 
-[![License](https://img.shields.io/badge/License-BSD%202--Clause-orange.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/Release-v1.0.0-orange.svg)](https://github.com/zodi0x/OpenLara_Reborn/releases/tag/1.0.0)
+[![License](https://img.shields.io/badge/License-BSD%202--Clause-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Android-arm64--v8a%20%7C%20armeabi--v7a-green.svg)](#android-modernization)
 [![API](https://img.shields.io/badge/Android%20API-21%E2%80%9335-blue.svg)](#android-modernization)
 [![Page%20Size](https://img.shields.io/badge/Page%20Size-16%20KB%20aligned-brightgreen.svg)](#android-modernization)
@@ -37,7 +38,7 @@ OpenLara Reborn updates the Android port so it builds cleanly and runs reliably 
 
 > **No copyrighted game files are included.** You must supply your own legally obtained copy of classic Tomb Raider data files.
 
-1. Install the APK (`OpenLaraReborn-v1.0.0-arm64-v8a-armeabi-v7a.apk` or your signed release APK).
+1. Download and install [**`OpenLaraReborn-v1.0.0-arm64-v8a-armeabi-v7a.apk`**](https://github.com/zodi0x/OpenLara_Reborn/releases/download/1.0.0/OpenLaraReborn-v1.0.0-arm64-v8a-armeabi-v7a.apk) from the [Releases page](https://github.com/zodi0x/OpenLara_Reborn/releases/tag/1.0.0).
 2. Open **OpenLara Reborn**.
 3. On the **First-Time Game Files Setup** screen:
    - Tap **Grant Storage Access** and enable file access for **OpenLara Reborn** (Android 11+ opens *All files access*).
