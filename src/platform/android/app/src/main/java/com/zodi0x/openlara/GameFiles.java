@@ -3,6 +3,7 @@ package com.zodi0x.openlara;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
@@ -17,11 +18,19 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 final class GameFiles {
     static final String FOLDER_NAME = "OpenLara";
     static final String PREFS_NAME = "openlara_setup";
     static final String KEY_SETUP_DONE = "setup_done";
+    static final String KEY_SELECTED_LEVEL = "selected_level";
+    static final String KEY_SELECTED_EASY_START = "selected_easy_start";
+    static final String ACTION_OPEN_SETUP = "com.zodi0x.openlara.ACTION_OPEN_SETUP";
+
+    static final String EXTRA_LEVEL_FILE = "level_file";
+    static final String EXTRA_USE_EASY_START = "use_easy_start";
 
     private GameFiles() {}
 
@@ -72,9 +81,23 @@ final class GameFiles {
         return ok;
     }
 
+    static final class GameEntry {
+        final String title;
+        final String detail;
+        final String levelFile;
+        final boolean useEasyStart;
+
+        GameEntry(String title, String detail, String levelFile, boolean useEasyStart) {
+            this.title = title;
+            this.detail = detail;
+            this.levelFile = levelFile;
+            this.useEasyStart = useEasyStart;
+        }
+    }
+
     static final class ScanResult {
         final boolean dirExists;
-        final List<String> detectedGames = new ArrayList<>();
+        final List<GameEntry> games = new ArrayList<>();
         final boolean hasAudio;
         final boolean hasVideo;
         final int fileCount;
@@ -87,13 +110,22 @@ final class GameFiles {
         }
 
         boolean hasAnyGame() {
-            return !detectedGames.isEmpty();
+            return !games.isEmpty();
         }
     }
 
     private static boolean hasFile(File base, String relPath) {
         File f = new File(base, relPath);
         return f.isFile() && f.length() > 0;
+    }
+
+    private static String firstExisting(File base, String... candidates) {
+        for (String rel : candidates) {
+            if (hasFile(base, rel)) {
+                return rel;
+            }
+        }
+        return null;
     }
 
     private static boolean hasNonEmptyDir(File base, String relPath) {
@@ -135,55 +167,74 @@ final class GameFiles {
         ScanResult result = new ScanResult(true, hasAudio, hasVideo, files);
 
         // Easy-start PC / PSX / Saturn layouts
-        if (hasFile(base, "DATA/GYM.PHD") || hasFile(base, "GYM.PHD")) {
-            result.detectedGames.add("Tomb Raider I (PC) — DATA/GYM.PHD");
-        }
-        if (hasFile(base, "PSXDATA/GYM.PSX")) {
-            result.detectedGames.add("Tomb Raider I (PSX) — PSXDATA/GYM.PSX");
-        }
-        if (hasFile(base, "DATA/GYM.SAT")) {
-            result.detectedGames.add("Tomb Raider I (Saturn) — DATA/GYM.SAT");
-        }
-        if (hasFile(base, "data/ASSAULT.TR2") || hasFile(base, "assault.TR2")) {
-            result.detectedGames.add("Tomb Raider II (PC) — data/ASSAULT.TR2");
-        }
-        if (hasFile(base, "DATA/ASSAULT.PSX")) {
-            result.detectedGames.add("Tomb Raider II (PSX) — DATA/ASSAULT.PSX");
-        }
-        if (hasFile(base, "data/JUNGLE.TR2")) {
-            result.detectedGames.add("Tomb Raider III (PC) — data/JUNGLE.TR2");
-        }
-        if (hasFile(base, "DATA/JUNGLE.PSX")) {
-            result.detectedGames.add("Tomb Raider III (PSX) — DATA/JUNGLE.PSX");
-        }
-        if (hasFile(base, "data/angkor1.tr4")) {
-            result.detectedGames.add("Tomb Raider IV (PC) — data/angkor1.tr4");
-        }
+        addIfFound(result, base, "Tomb Raider I (PC)", true,
+                new String[] { "DATA/TITLE.PHD", "TITLE.PHD" },
+                new String[] { "DATA/GYM.PHD", "GYM.PHD" });
+        addIfFound(result, base, "Tomb Raider I (PSX)", true,
+                new String[] { "PSXDATA/TITLE.PSX" },
+                new String[] { "PSXDATA/GYM.PSX" });
+        addIfFound(result, base, "Tomb Raider I (Saturn)", true,
+                new String[] { "DATA/TITLE.SAT" },
+                new String[] { "DATA/GYM.SAT" });
+        addIfFound(result, base, "Tomb Raider II (PC)", true,
+                new String[] { "DATA/TITLE.TR2", "data/TITLE.TR2", "title.TR2", "TITLE.TR2" },
+                new String[] { "data/ASSAULT.TR2", "DATA/ASSAULT.TR2", "assault.TR2" });
+        addIfFound(result, base, "Tomb Raider II (PSX)", true,
+                new String[] { "DATA/TITLE.PSX" },
+                new String[] { "DATA/ASSAULT.PSX" });
+        addIfFound(result, base, "Tomb Raider III (PC)", true,
+                new String[] { "data/TITLE.TR2", "DATA/TITLE.TR2" },
+                new String[] { "data/JUNGLE.TR2", "DATA/JUNGLE.TR2" });
+        addIfFound(result, base, "Tomb Raider III (PSX)", true,
+                new String[] { "DATA/TITLE.PSX" },
+                new String[] { "DATA/JUNGLE.PSX" });
+        addIfFound(result, base, "Tomb Raider IV (PC)", true,
+                new String[] { "DATA/title.tr4", "data/title.tr4", "DATA/TITLE.TR4", "data/TITLE.TR4" },
+                new String[] { "data/angkor1.tr4", "DATA/angkor1.tr4" });
 
         // Standard OpenLara level/ layout
-        if (hasFile(base, "level/1/TITLE.PSX")) {
-            result.detectedGames.add("Tomb Raider I (PSX) — level/1/TITLE.PSX");
-        }
-        if (hasFile(base, "level/1/TITLE.PHD")) {
-            result.detectedGames.add("Tomb Raider I (PC) — level/1/TITLE.PHD");
-        }
-        if (hasFile(base, "level/1/TITLE.SAT")) {
-            result.detectedGames.add("Tomb Raider I (Saturn) — level/1/TITLE.SAT");
-        }
-        if (hasFile(base, "level/2/TITLE.TR2")) {
-            result.detectedGames.add("Tomb Raider II (PC) — level/2/TITLE.TR2");
-        }
-        if (hasFile(base, "level/2/TITLE.PSX")) {
-            result.detectedGames.add("Tomb Raider II (PSX) — level/2/TITLE.PSX");
-        }
-        if (hasFile(base, "level/3/TITLE.TR2")) {
-            result.detectedGames.add("Tomb Raider III (PC) — level/3/TITLE.TR2");
-        }
-        if (hasFile(base, "level/3/TITLE.PSX")) {
-            result.detectedGames.add("Tomb Raider III (PSX) — level/3/TITLE.PSX");
-        }
+        addDirect(result, base, "Tomb Raider I (PSX)", "level/1/TITLE.PSX", false);
+        addDirect(result, base, "Tomb Raider I (PC)", "level/1/TITLE.PHD", false);
+        addDirect(result, base, "Tomb Raider I (Saturn)", "level/1/TITLE.SAT", false);
+        addDirect(result, base, "Tomb Raider II (PC)", "level/2/TITLE.TR2", false);
+        addDirect(result, base, "Tomb Raider II (PSX)", "level/2/TITLE.PSX", false);
+        addDirect(result, base, "Tomb Raider III (PC)", "level/3/TITLE.TR2", false);
+        addDirect(result, base, "Tomb Raider III (PSX)", "level/3/TITLE.PSX", false);
 
         return result;
+    }
+
+    private static void addIfFound(
+            ScanResult result,
+            File base,
+            String title,
+            boolean useEasyStart,
+            String[] titleCandidates,
+            String[] probeCandidates
+    ) {
+        String probe = firstExisting(base, probeCandidates);
+        if (probe == null) return;
+        String titleFile = firstExisting(base, titleCandidates);
+        if (titleFile == null) return;
+        // Avoid adding duplicate identical levelFile entries (e.g., TR2/TR3 PSX sharing DATA/TITLE.PSX).
+        for (GameEntry existing : result.games) {
+            if (existing.levelFile.equals(titleFile) && existing.useEasyStart == useEasyStart) {
+                return;
+            }
+        }
+        result.games.add(new GameEntry(title, titleFile, titleFile, useEasyStart));
+    }
+
+    private static void addDirect(
+            ScanResult result,
+            File base,
+            String title,
+            String relPath,
+            boolean useEasyStart
+    ) {
+        if (hasFile(base, relPath)) {
+            result.games.add(new GameEntry(title, relPath, relPath, useEasyStart));
+        }
     }
 
     static boolean isSetupDone(Context context) {
@@ -196,6 +247,33 @@ final class GameFiles {
                 .edit()
                 .putBoolean(KEY_SETUP_DONE, done)
                 .apply();
+    }
+
+    static void setSelectedGame(Context context, GameEntry entry) {
+        SharedPreferences.Editor editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
+        if (entry != null) {
+            editor.putString(KEY_SELECTED_LEVEL, entry.levelFile);
+            editor.putBoolean(KEY_SELECTED_EASY_START, entry.useEasyStart);
+        } else {
+            editor.remove(KEY_SELECTED_LEVEL);
+            editor.remove(KEY_SELECTED_EASY_START);
+        }
+        editor.apply();
+    }
+
+    static GameEntry getSelectedGame(Context context, ScanResult scan) {
+        if (scan == null || !scan.hasAnyGame()) return null;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String savedLevel = prefs.getString(KEY_SELECTED_LEVEL, null);
+        boolean savedEasy = prefs.getBoolean(KEY_SELECTED_EASY_START, true);
+        if (savedLevel != null) {
+            for (GameEntry entry : scan.games) {
+                if (entry.levelFile.equals(savedLevel) && entry.useEasyStart == savedEasy) {
+                    return entry;
+                }
+            }
+        }
+        return scan.games.get(0);
     }
 
     interface ImportProgress {
@@ -238,7 +316,6 @@ final class GameFiles {
                 String name = cursor.getString(1);
                 String mime = cursor.getString(2);
                 if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) continue;
-                // Guard against unexpected path separators in display names
                 String safeName = new File(name).getName();
                 File target = new File(destDir, safeName);
 
@@ -271,5 +348,61 @@ final class GameFiles {
                 out.write(buf, 0, n);
             }
         }
+    }
+
+    /**
+     * Extracts a ZIP archive into destDir with path-traversal (zip-slip) protection.
+     */
+    static int extractZip(Context context, Uri zipUri, File destDir, ImportProgress progress) throws IOException {
+        if (!destDir.exists() && !destDir.mkdirs()) {
+            throw new IOException("Cannot create directory: " + destDir.getAbsolutePath());
+        }
+        String destCanonical = destDir.getCanonicalPath() + File.separator;
+        ContentResolver resolver = context.getContentResolver();
+        int count = 0;
+
+        try (InputStream raw = resolver.openInputStream(zipUri);
+             ZipInputStream zis = raw != null ? new ZipInputStream(raw) : null) {
+            if (zis == null) {
+                throw new IOException("Unable to open ZIP archive");
+            }
+            byte[] buf = new byte[64 * 1024];
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (name == null || name.isEmpty()) {
+                    zis.closeEntry();
+                    continue;
+                }
+                File target = new File(destDir, name);
+                String targetCanonical = target.getCanonicalPath();
+                if (!targetCanonical.startsWith(destCanonical) && !targetCanonical.equals(destDir.getCanonicalPath())) {
+                    throw new IOException("Blocked unsafe ZIP entry: " + name);
+                }
+
+                if (entry.isDirectory()) {
+                    if (!target.exists() && !target.mkdirs()) {
+                        throw new IOException("Cannot create directory: " + target.getAbsolutePath());
+                    }
+                } else {
+                    File parent = target.getParentFile();
+                    if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                        throw new IOException("Cannot create directory: " + parent.getAbsolutePath());
+                    }
+                    try (OutputStream out = new FileOutputStream(target)) {
+                        int n;
+                        while ((n = zis.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                        }
+                    }
+                    count++;
+                    if (progress != null) {
+                        progress.onProgress(count, target.getName());
+                    }
+                }
+                zis.closeEntry();
+            }
+        }
+        return count;
     }
 }

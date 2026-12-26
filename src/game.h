@@ -182,11 +182,12 @@ namespace Game {
 
         TR::isGameEnded = false;
 
-        TR::Version version = TR::getGameVersion();
-        if (!lvlName)
+        if (!lvlName) {
+            TR::Version version = TR::getGameVersion();
             TR::getGameLevelFile(fileName, version, TR::getTitleId(version));
-        else
+        } else {
             strcpy(fileName, lvlName);
+        }
 
         inventory = new Inventory();
 

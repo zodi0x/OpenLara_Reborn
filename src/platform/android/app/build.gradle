@@ -11,15 +11,31 @@ android {
         applicationId "com.zodi0x.openlara"
         minSdk 21
         targetSdk 35
-        versionCode 1
-        versionName "1.0.0"
-        ndk {
-            abiFilters 'arm64-v8a', 'armeabi-v7a'
-        }
+        versionCode 2
+        versionName "1.1.0"
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_STL=c++_static'
             }
+        }
+    }
+    signingConfigs {
+        def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+        if (keystorePath != null && !keystorePath.isEmpty() && file(keystorePath).exists()) {
+            release {
+                storeFile file(keystorePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a'
+            universalApk true
         }
     }
     compileOptions {
@@ -30,6 +46,9 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.findByName('release') != null) {
+                signingConfig signingConfigs.release
+            }
         }
     }
     externalNativeBuild {

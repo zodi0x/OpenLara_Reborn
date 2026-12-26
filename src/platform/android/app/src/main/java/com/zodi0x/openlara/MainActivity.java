@@ -9,7 +9,9 @@ import javax.microedition.khronos.opengles.GL10;
 import android.app.Activity;
 import android.content.Intent;
 import android.opengl.GLSurfaceView;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -17,23 +19,81 @@ import android.view.View;
 import android.view.View.OnGenericMotionListener;
 import android.view.View.OnKeyListener;
 import android.view.View.OnTouchListener;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 
 public class MainActivity extends Activity implements OnTouchListener, OnKeyListener, OnGenericMotionListener {
     private GLSurfaceView glSurfaceView;
     private Wrapper wrapper;
     private ArrayList<Integer> joyList = new ArrayList<>();
 
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) {
-            getWindow().getDecorView().setSystemUiVisibility(
+    private void applyImmersiveMode() {
+        Window window = getWindow();
+        if (window == null) return;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false);
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.systemBars());
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            window.getDecorView().setSystemUiVisibility(
                     View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                             | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                             | View.SYSTEM_UI_FLAG_FULLSCREEN
                             | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
+    private void configureDisplay() {
+        Window window = getWindow();
+        if (window == null) return;
+
+        // Keep the screen awake during cutscenes and controller play.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        WindowManager.LayoutParams params = window.getAttributes();
+
+        // Render edge-to-edge into display cutouts (notches / punch-holes).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+
+        // Prefer the highest supported refresh rate at the current resolution (90/120 Hz phones).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Display display = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                    ? getDisplay()
+                    : window.getWindowManager().getDefaultDisplay();
+            if (display != null) {
+                Display.Mode current = display.getMode();
+                Display.Mode best = current;
+                for (Display.Mode mode : display.getSupportedModes()) {
+                    if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                            && mode.getPhysicalHeight() == current.getPhysicalHeight()
+                            && mode.getRefreshRate() > best.getRefreshRate()) {
+                        best = mode;
+                    }
+                }
+                params.preferredDisplayModeId = best.getModeId();
+            }
+        }
+
+        window.setAttributes(params);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersiveMode();
         }
     }
 
@@ -47,6 +107,8 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
             finish();
             return;
         }
+
+        configureDisplay();
 
         GLSurfaceView view = new GLSurfaceView(this);
         view.setEGLContextClientVersion(3);
@@ -62,12 +124,26 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
         view.setOnKeyListener(this);
 
         setContentView(view);
+        applyImmersiveMode();
 
         glSurfaceView = view;
 
         try {
             GameFiles.ensureGameDir();
-            wrapper.onCreate(GameFiles.getGameDirPathWithSlash(), getCacheDir().getAbsolutePath() + "/");
+            String levelFile = getIntent().getStringExtra(GameFiles.EXTRA_LEVEL_FILE);
+            boolean useEasyStart = getIntent().getBooleanExtra(GameFiles.EXTRA_USE_EASY_START, true);
+            if (levelFile == null || levelFile.isEmpty()) {
+                GameFiles.GameEntry entry = GameFiles.getSelectedGame(this, GameFiles.scan(GameFiles.getGameDir()));
+                if (entry != null) {
+                    levelFile = entry.levelFile;
+                    useEasyStart = entry.useEasyStart;
+                }
+            }
+            wrapper.onCreate(
+                    GameFiles.getGameDirPathWithSlash(),
+                    getCacheDir().getAbsolutePath() + "/",
+                    levelFile,
+                    useEasyStart);
         } catch (Exception e) {
             e.printStackTrace();
             finish();
@@ -219,7 +295,7 @@ class Touch {
 }
 
 class Wrapper implements GLSurfaceView.Renderer {
-    public static native void nativeInit(String contentDir, String cacheDir, int langId);
+    public static native void nativeInit(String contentDir, String cacheDir, int langId, String levelFile, boolean useEasyStart);
     public static native void nativeFree();
     public static native void nativeReset();
     public static native void nativeResize(int x, int y, int w, int h);
@@ -233,11 +309,15 @@ class Wrapper implements GLSurfaceView.Renderer {
     volatile boolean ready = false;
     private String contentDir;
     private String cacheDir;
+    private String levelFile;
+    private boolean useEasyStart = true;
     private ArrayList<Touch> touch = new ArrayList<>();
 
-    void onCreate(String contentDir, String cacheDir) {
-        this.contentDir  = contentDir;
-        this.cacheDir    = cacheDir;
+    void onCreate(String contentDir, String cacheDir, String levelFile, boolean useEasyStart) {
+        this.contentDir   = contentDir;
+        this.cacheDir     = cacheDir;
+        this.levelFile    = levelFile;
+        this.useEasyStart = useEasyStart;
     }
 
     void onDestroy() {
@@ -309,7 +389,7 @@ class Wrapper implements GLSurfaceView.Renderer {
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
         if (!ready) {
-            nativeInit(contentDir, cacheDir, getLanguage());
+            nativeInit(contentDir, cacheDir, getLanguage(), levelFile, useEasyStart);
             nativeSoundState(true);
             ready = true;
         }

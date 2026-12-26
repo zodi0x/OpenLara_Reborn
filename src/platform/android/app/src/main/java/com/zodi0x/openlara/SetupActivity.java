@@ -10,47 +10,58 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class SetupActivity extends Activity {
     private static final int REQ_LEGACY_STORAGE = 1001;
     private static final int REQ_IMPORT_FOLDER = 1002;
+    private static final int REQ_IMPORT_ZIP = 1003;
 
     private TextView badgePermission;
     private TextView badgeFolder;
     private TextView badgeFiles;
     private TextView txtGamePath;
     private TextView txtScanSummary;
+    private LinearLayout gamePickerList;
     private TextView txtImportStatus;
     private Button btnGrantPermission;
     private Button btnCreateFolder;
     private Button btnCreateSubfolders;
     private Button btnCopyPath;
     private Button btnImportFolder;
+    private Button btnImportZip;
     private Button btnRescan;
     private Button btnStartGame;
 
     private ExecutorService executor;
     private volatile boolean importing = false;
+    private GameFiles.GameEntry selectedGame;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Skip setup screen after first successful setup as long as access & files remain valid.
-        if (GameFiles.isSetupDone(this)
-                && GameFiles.hasStoragePermission(this)
-                && GameFiles.scan(GameFiles.getGameDir()).hasAnyGame()) {
-            launchGame();
-            return;
+        boolean forceSetup = GameFiles.ACTION_OPEN_SETUP.equals(getIntent().getAction());
+
+        // Skip setup screen after first successful setup unless opened via the "Game Files" shortcut.
+        if (!forceSetup && GameFiles.isSetupDone(this) && GameFiles.hasStoragePermission(this)) {
+            GameFiles.ScanResult quickScan = GameFiles.scan(GameFiles.getGameDir());
+            if (quickScan.hasAnyGame()) {
+                launchGame(GameFiles.getSelectedGame(this, quickScan));
+                return;
+            }
         }
 
         setContentView(R.layout.activity_setup);
@@ -60,12 +71,14 @@ public class SetupActivity extends Activity {
         badgeFiles = findViewById(R.id.badgeFiles);
         txtGamePath = findViewById(R.id.txtGamePath);
         txtScanSummary = findViewById(R.id.txtScanSummary);
+        gamePickerList = findViewById(R.id.gamePickerList);
         txtImportStatus = findViewById(R.id.txtImportStatus);
         btnGrantPermission = findViewById(R.id.btnGrantPermission);
         btnCreateFolder = findViewById(R.id.btnCreateFolder);
         btnCreateSubfolders = findViewById(R.id.btnCreateSubfolders);
         btnCopyPath = findViewById(R.id.btnCopyPath);
         btnImportFolder = findViewById(R.id.btnImportFolder);
+        btnImportZip = findViewById(R.id.btnImportZip);
         btnRescan = findViewById(R.id.btnRescan);
         btnStartGame = findViewById(R.id.btnStartGame);
 
@@ -138,6 +151,29 @@ public class SetupActivity extends Activity {
             }
         });
 
+        btnImportZip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!GameFiles.hasStoragePermission(SetupActivity.this)) {
+                    Toast.makeText(SetupActivity.this, "Grant storage access first", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("application/zip");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                        "application/zip",
+                        "application/x-zip-compressed"
+                });
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivityForResult(intent, REQ_IMPORT_ZIP);
+                } catch (Exception e) {
+                    Toast.makeText(SetupActivity.this, "No file picker available on this device", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+
         btnRescan.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -152,13 +188,16 @@ public class SetupActivity extends Activity {
                     refreshState();
                     return;
                 }
-                if (!GameFiles.scan(GameFiles.getGameDir()).hasAnyGame()) {
+                GameFiles.ScanResult scan = GameFiles.scan(GameFiles.getGameDir());
+                if (!scan.hasAnyGame()) {
                     Toast.makeText(SetupActivity.this, "No valid game files found yet", Toast.LENGTH_SHORT).show();
                     refreshState();
                     return;
                 }
+                GameFiles.GameEntry entry = selectedGame != null ? selectedGame : GameFiles.getSelectedGame(SetupActivity.this, scan);
+                GameFiles.setSelectedGame(SetupActivity.this, entry);
                 GameFiles.setSetupDone(SetupActivity.this, true);
-                launchGame();
+                launchGame(entry);
             }
         });
 
@@ -217,9 +256,69 @@ public class SetupActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_IMPORT_FOLDER && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            startFolderImport(data.getData());
+        if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+            if (requestCode == REQ_IMPORT_FOLDER) {
+                startFolderImport(data.getData());
+            } else if (requestCode == REQ_IMPORT_ZIP) {
+                startZipImport(data.getData());
+            }
         }
+    }
+
+    private void startZipImport(final Uri zipUri) {
+        if (importing) return;
+        importing = true;
+        setImportControlsEnabled(false);
+        txtImportStatus.setVisibility(View.VISIBLE);
+        txtImportStatus.setText("Extracting ZIP to " + GameFiles.getGameDirPath() + "…");
+
+        if (executor == null) {
+            executor = Executors.newSingleThreadExecutor();
+        }
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final int total = GameFiles.extractZip(
+                            SetupActivity.this,
+                            zipUri,
+                            GameFiles.getGameDir(),
+                            new GameFiles.ImportProgress() {
+                                @Override
+                                public void onProgress(final int copiedFiles, final String currentFile) {
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (txtImportStatus != null) {
+                                                txtImportStatus.setText("Extracted " + copiedFiles + " file(s): " + currentFile);
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                    );
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            importing = false;
+                            setImportControlsEnabled(true);
+                            txtImportStatus.setText("ZIP import complete (" + total + " file(s) extracted).");
+                            refreshState();
+                        }
+                    });
+                } catch (final IOException | SecurityException e) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            importing = false;
+                            setImportControlsEnabled(true);
+                            txtImportStatus.setText("ZIP import failed: " + e.getMessage());
+                            refreshState();
+                        }
+                    });
+                }
+            }
+        });
     }
 
     private void startFolderImport(final Uri treeUri) {
@@ -280,6 +379,7 @@ public class SetupActivity extends Activity {
 
     private void setImportControlsEnabled(boolean enabled) {
         btnImportFolder.setEnabled(enabled);
+        btnImportZip.setEnabled(enabled);
         btnCreateFolder.setEnabled(enabled);
         btnCreateSubfolders.setEnabled(enabled);
         btnRescan.setEnabled(enabled);
@@ -292,6 +392,88 @@ public class SetupActivity extends Activity {
         badge.setText(ok ? okTextRes : warnTextRes);
         badge.setBackgroundResource(ok ? R.drawable.bg_badge_ok : R.drawable.bg_badge_warn);
         badge.setTextColor(getResources().getColor(ok ? R.color.status_ok_text : R.color.status_warn_text));
+    }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
+    }
+
+    private void renderGamePicker(final List<GameFiles.GameEntry> games) {
+        gamePickerList.removeAllViews();
+        if (games.isEmpty()) {
+            gamePickerList.setVisibility(View.GONE);
+            btnStartGame.setText(R.string.btn_start_game);
+            return;
+        }
+
+        gamePickerList.setVisibility(View.VISIBLE);
+        for (int i = 0; i < games.size(); i++) {
+            final GameFiles.GameEntry entry = games.get(i);
+            final boolean isSelected = selectedGame != null
+                    && selectedGame.levelFile.equals(entry.levelFile)
+                    && selectedGame.useEasyStart == entry.useEasyStart;
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setBackgroundResource(isSelected ? R.drawable.bg_game_item_selected : R.drawable.bg_path_box);
+            row.setClickable(true);
+            row.setFocusable(true);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = (i == 0) ? 0 : dp(8);
+            row.setLayoutParams(lp);
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            textCol.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView title = new TextView(this);
+            title.setText(entry.title);
+            title.setTextColor(getResources().getColor(R.color.text_primary));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            textCol.addView(title);
+
+            TextView detail = new TextView(this);
+            detail.setText(entry.detail);
+            detail.setTextColor(getResources().getColor(R.color.text_secondary));
+            detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            detail.setTypeface(android.graphics.Typeface.MONOSPACE);
+            textCol.addView(detail);
+
+            TextView status = new TextView(this);
+            status.setText(isSelected ? "Selected" : "Select");
+            status.setTextColor(getResources().getColor(isSelected ? R.color.accent_amber : R.color.text_secondary));
+            status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            status.setTypeface(null, isSelected ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+            status.setPadding(dp(8), 0, 0, 0);
+
+            row.addView(textCol);
+            row.addView(status);
+
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    selectedGame = entry;
+                    GameFiles.setSelectedGame(SetupActivity.this, entry);
+                    renderGamePicker(games);
+                }
+            });
+
+            gamePickerList.addView(row);
+        }
+
+        if (selectedGame != null) {
+            btnStartGame.setText("Play " + selectedGame.title);
+        } else {
+            btnStartGame.setText(R.string.btn_start_game);
+        }
     }
 
     private void refreshState() {
@@ -311,10 +493,13 @@ public class SetupActivity extends Activity {
         btnCreateFolder.setEnabled(hasPerm && !importing);
         btnCreateSubfolders.setEnabled(hasPerm && !importing);
         btnImportFolder.setEnabled(hasPerm && !importing);
+        btnImportZip.setEnabled(hasPerm && !importing);
 
         if (!hasPerm) {
             setBadge(badgeFiles, false, R.string.badge_found, R.string.badge_required);
             txtScanSummary.setText("Grant storage access in Step 1 so OpenLara Reborn can create and scan /storage/emulated/0/OpenLara.");
+            gamePickerList.setVisibility(View.GONE);
+            btnStartGame.setText(R.string.btn_start_game);
             btnStartGame.setEnabled(false);
             return;
         }
@@ -323,20 +508,31 @@ public class SetupActivity extends Activity {
 
         StringBuilder sb = new StringBuilder();
         if (scan.hasAnyGame()) {
-            sb.append("Ready to launch! Detected:\n");
-            for (String game : scan.detectedGames) {
-                sb.append("✓ ").append(game).append('\n');
+            selectedGame = GameFiles.getSelectedGame(this, scan);
+            if (scan.games.size() > 1) {
+                sb.append("Found ").append(scan.games.size()).append(" games. Tap one to launch:");
+            } else {
+                sb.append("Ready to launch:");
             }
             if (scan.hasAudio || scan.hasVideo) {
-                sb.append("\nOptional media:");
-                if (scan.hasAudio) sb.append(" audio/ ✓");
-                if (scan.hasVideo) sb.append(" video/ ✓");
+                sb.append("  (");
+                if (scan.hasAudio) sb.append("audio/ ✓");
+                if (scan.hasAudio && scan.hasVideo) sb.append(" • ");
+                if (scan.hasVideo) sb.append("video/ ✓");
+                sb.append(")");
             }
+            renderGamePicker(scan.games);
         } else if (scan.fileCount > 0) {
+            selectedGame = null;
+            gamePickerList.setVisibility(View.GONE);
+            btnStartGame.setText(R.string.btn_start_game);
             sb.append("Found ").append(scan.fileCount)
               .append(" file(s) in OpenLara/, but no supported level entry file was matched.\n\n")
               .append("Check that filenames and folder names match one of the supported layouts below.");
         } else {
+            selectedGame = null;
+            gamePickerList.setVisibility(View.GONE);
+            btnStartGame.setText(R.string.btn_start_game);
             sb.append("The OpenLara folder is empty.\n\n")
               .append("Paste your game files into:\n")
               .append(GameFiles.getGameDirPath())
@@ -346,8 +542,12 @@ public class SetupActivity extends Activity {
         btnStartGame.setEnabled(scan.hasAnyGame() && !importing);
     }
 
-    private void launchGame() {
+    private void launchGame(GameFiles.GameEntry entry) {
         Intent intent = new Intent(this, MainActivity.class);
+        if (entry != null) {
+            intent.putExtra(GameFiles.EXTRA_LEVEL_FILE, entry.levelFile);
+            intent.putExtra(GameFiles.EXTRA_USE_EASY_START, entry.useEasyStart);
+        }
         startActivity(intent);
         finish();
     }

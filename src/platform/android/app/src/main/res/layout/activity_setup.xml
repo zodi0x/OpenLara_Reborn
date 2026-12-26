@@ -32,7 +32,7 @@
                 <ImageView
                     android:layout_width="48dp"
                     android:layout_height="48dp"
-                    android:src="@drawable/ic_launcher"
+                    android:src="@mipmap/ic_launcher"
                     android:contentDescription="@string/app_name" />
 
                 <LinearLayout
@@ -254,6 +254,18 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
+                <Button
+                    android:id="@+id/btnImportZip"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_button_secondary"
+                    android:text="@string/btn_import_zip"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent_amber"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
                 <TextView
                     android:id="@+id/txtImportStatus"
                     android:layout_width="match_parent"
@@ -313,6 +325,14 @@
                     android:textSize="13sp"
                     android:lineSpacingExtra="3dp" />
 
+                <LinearLayout
+                    android:id="@+id/gamePickerList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone" />
+
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -336,7 +356,17 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:text="@string/game_picker_hint"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:lineSpacingExtra="2dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
                 android:gravity="center"
                 android:text="@string/setup_credits"
                 android:textColor="@color/text_secondary"

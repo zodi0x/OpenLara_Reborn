@@ -17,12 +17,16 @@
     <string name="btn_create_subfolders">Create level/ Folders</string>
     <string name="btn_copy_path">Copy Path</string>
     <string name="btn_import_folder">Import Folder…</string>
+    <string name="btn_import_zip">Import ZIP Archive…</string>
 
     <string name="step_files_title">3. Detected Game Files</string>
     <string name="badge_found">Found</string>
     <string name="badge_not_found">Not Found</string>
     <string name="supported_layouts_title">Supported layouts inside OpenLara/:</string>
     <string name="supported_layouts_body">• TR1 PC: DATA/GYM.PHD or level/1/TITLE.PHD\n• TR1 PSX: PSXDATA/GYM.PSX or level/1/TITLE.PSX\n• TR1 Saturn: DATA/GYM.SAT or level/1/TITLE.SAT\n• TR2 PC: data/ASSAULT.TR2 or level/2/TITLE.TR2\n• TR2 PSX: DATA/ASSAULT.PSX or level/2/TITLE.PSX\n• TR3 PC: data/JUNGLE.TR2 or level/3/TITLE.TR2\n• TR3 PSX: DATA/JUNGLE.PSX or level/3/TITLE.PSX\n• TR4 PC: data/angkor1.tr4\n• Optional: audio/ and video/ (or FMV/)</string>
+    <string name="shortcut_manage_short">Game Files</string>
+    <string name="shortcut_manage_long">Manage Game Files &amp; Switch Game</string>
+    <string name="game_picker_hint">Tip: Long-press the OpenLara Reborn icon anytime and choose \"Game Files\" to switch games or import files.</string>
     <string name="setup_credits">OpenLara Reborn by Zodi0x\nBased on OpenLara by Timur \"XProger\" Gagiev (BSD 2-Clause)</string>
 
     <string name="btn_rescan">Rescan</string>

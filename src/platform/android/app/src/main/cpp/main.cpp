@@ -116,7 +116,7 @@ void osJoyVibrate(int index, float L, float R) {
 
 extern "C" {
 
-JNI_METHOD(void, nativeInit)(JNIEnv* env, jobject obj, jstring jcontentDir, jstring jcacheDir, jint langId) {
+JNI_METHOD(void, nativeInit)(JNIEnv* env, jobject obj, jstring jcontentDir, jstring jcacheDir, jint langId, jstring jlevelFile, jboolean juseEasyStart) {
     timeval t;
     gettimeofday(&t, NULL);
     startTime = t.tv_sec;	
@@ -139,7 +139,18 @@ JNI_METHOD(void, nativeInit)(JNIEnv* env, jobject obj, jstring jcontentDir, jstr
     sndInit();
 
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, (GLint*)&GAPI::defaultFBO);
-    Game::init();
+    if (jlevelFile != NULL) {
+        const char* lvl = env->GetStringUTFChars(jlevelFile, NULL);
+        if (lvl && lvl[0]) {
+            TR::useEasyStart = (juseEasyStart != JNI_FALSE);
+            Game::init(lvl);
+        } else {
+            Game::init();
+        }
+        env->ReleaseStringUTFChars(jlevelFile, lvl);
+    } else {
+        Game::init();
+    }
 }
 
 JNI_METHOD(void, nativeFree)(JNIEnv* env) {
