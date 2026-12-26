@@ -38,7 +38,7 @@ OpenLara Reborn updates the Android port so it builds cleanly and runs reliably 
 
 > **No copyrighted game files are included.** You must supply your own legally obtained copy of classic Tomb Raider data files.
 
-1. Download and install [**`OpenLaraReborn-v1.0.0-arm64-v8a-armeabi-v7a.apk`**](https://github.com/zodi0x/OpenLara_Reborn/releases/download/1.0.0/OpenLaraReborn-v1.0.0-arm64-v8a-armeabi-v7a.apk) from the [Releases page](https://github.com/zodi0x/OpenLara_Reborn/releases/tag/1.0.0).
+1. Download and install the latest APK from [Releases](https://github.com/zodi0x/OpenLara_Reborn/releases).
 2. Open **OpenLara Reborn**.
 3. On the **First-Time Game Files Setup** screen:
    - Tap **Grant Storage Access** and enable file access for **OpenLara Reborn** (Android 11+ opens *All files access*).
