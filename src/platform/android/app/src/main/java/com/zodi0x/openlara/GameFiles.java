@@ -25,12 +25,20 @@ final class GameFiles {
     static final String FOLDER_NAME = "OpenLara";
     static final String PREFS_NAME = "openlara_setup";
     static final String KEY_SETUP_DONE = "setup_done";
+    static final String KEY_SELECTED_CONTENT_DIR = "selected_content_dir";
     static final String KEY_SELECTED_LEVEL = "selected_level";
     static final String KEY_SELECTED_EASY_START = "selected_easy_start";
     static final String ACTION_OPEN_SETUP = "com.zodi0x.openlara.ACTION_OPEN_SETUP";
 
+    static final String EXTRA_CONTENT_DIR = "content_dir";
     static final String EXTRA_LEVEL_FILE = "level_file";
     static final String EXTRA_USE_EASY_START = "use_easy_start";
+
+    static final String[] GAME_SUBFOLDERS = { "TR1", "TR2", "TR3", "TR4" };
+
+    private static final java.util.Set<String> RESERVED_DIRS = new java.util.HashSet<>(
+            java.util.Arrays.asList("data", "psxdata", "cuts", "level", "audio", "video", "fmv",
+                    "save", "saves", "cache", "pix", "android"));
 
     private GameFiles() {}
 
@@ -42,9 +50,25 @@ final class GameFiles {
         return getGameDir().getAbsolutePath();
     }
 
-    static String getGameDirPathWithSlash() {
-        String path = getGameDirPath();
+    static String withTrailingSlash(String path) {
+        if (path == null || path.isEmpty()) return "";
         return path.endsWith("/") ? path : path + "/";
+    }
+
+    static String getGameDirPathWithSlash() {
+        return withTrailingSlash(getGameDirPath());
+    }
+
+    static boolean isInsideGameDir(File dir) {
+        if (dir == null) return false;
+        try {
+            String rootCanonical = getGameDir().getCanonicalPath();
+            String dirCanonical = dir.getCanonicalPath();
+            return dirCanonical.equals(rootCanonical)
+                    || dirCanonical.startsWith(rootCanonical + File.separator);
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     static boolean hasStoragePermission(Context context) {
@@ -71,8 +95,7 @@ final class GameFiles {
     static boolean createStandardSubfolders() {
         File dir = getGameDir();
         boolean ok = dir.exists() || dir.mkdirs();
-        String[] subdirs = { "level/1", "level/2", "level/3", "audio", "video" };
-        for (String sub : subdirs) {
+        for (String sub : GAME_SUBFOLDERS) {
             File f = new File(dir, sub);
             if (!f.exists() && !f.mkdirs()) {
                 ok = false;
@@ -84,14 +107,42 @@ final class GameFiles {
     static final class GameEntry {
         final String title;
         final String detail;
+        final String contentDir;
+        final String folderLabel;
         final String levelFile;
         final boolean useEasyStart;
+        final boolean hasAudio;
+        final boolean hasVideo;
 
-        GameEntry(String title, String detail, String levelFile, boolean useEasyStart) {
+        GameEntry(
+                String title,
+                String detail,
+                String contentDir,
+                String folderLabel,
+                String levelFile,
+                boolean useEasyStart,
+                boolean hasAudio,
+                boolean hasVideo
+        ) {
             this.title = title;
             this.detail = detail;
+            this.contentDir = contentDir;
+            this.folderLabel = folderLabel;
             this.levelFile = levelFile;
             this.useEasyStart = useEasyStart;
+            this.hasAudio = hasAudio;
+            this.hasVideo = hasVideo;
+        }
+
+        String getContentDirWithSlash() {
+            return withTrailingSlash(contentDir);
+        }
+
+        boolean sameAs(GameEntry other) {
+            return other != null
+                    && contentDir.equals(other.contentDir)
+                    && levelFile.equals(other.levelFile)
+                    && useEasyStart == other.useEasyStart;
         }
     }
 
@@ -153,60 +204,95 @@ final class GameFiles {
     /**
      * Checks the same entry-point files that TR::getGameVersion() and
      * TR::getGameLevelFile() in src/gameflow.h probe on startup.
+     * Scans root (/storage/emulated/0/OpenLara) as well as immediate per-game
+     * subfolders (e.g., TR1/, TR2/, TR3/, TR4/) so games never collide.
      */
-    static ScanResult scan(File base) {
-        if (!base.isDirectory()) {
+    static ScanResult scan(File root) {
+        if (!root.isDirectory()) {
             return new ScanResult(false, false, false, 0);
         }
 
+        boolean rootHasAudio = hasNonEmptyDir(root, "audio") || hasNonEmptyDir(root, "AUDIO");
+        boolean rootHasVideo = hasNonEmptyDir(root, "video") || hasNonEmptyDir(root, "VIDEO")
+                || hasNonEmptyDir(root, "FMV") || hasNonEmptyDir(root, "fmv");
+        int files = countFiles(root, 0);
+
+        ScanResult result = new ScanResult(true, rootHasAudio, rootHasVideo, files);
+
+        // Scan root directory first for backwards compatibility.
+        scanDirectory(result, root, "");
+
+        // Scan immediate subdirectories (e.g., TR1/, TR2/, TR3/, TR4/, or custom names).
+        File[] children = root.listFiles();
+        if (children != null) {
+            java.util.Arrays.sort(children, new java.util.Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    return a.getName().compareToIgnoreCase(b.getName());
+                }
+            });
+            for (File child : children) {
+                if (!child.isDirectory()) continue;
+                String name = child.getName();
+                if (name.startsWith(".") || RESERVED_DIRS.contains(name.toLowerCase(java.util.Locale.ROOT))) {
+                    continue;
+                }
+                scanDirectory(result, child, name + "/");
+            }
+        }
+
+        return result;
+    }
+
+    private static void scanDirectory(ScanResult result, File base, String folderLabel) {
+        String contentDir = base.getAbsolutePath();
         boolean hasAudio = hasNonEmptyDir(base, "audio") || hasNonEmptyDir(base, "AUDIO");
         boolean hasVideo = hasNonEmptyDir(base, "video") || hasNonEmptyDir(base, "VIDEO")
                 || hasNonEmptyDir(base, "FMV") || hasNonEmptyDir(base, "fmv");
-        int files = countFiles(base, 0);
-
-        ScanResult result = new ScanResult(true, hasAudio, hasVideo, files);
 
         // Easy-start PC / PSX / Saturn layouts
-        addIfFound(result, base, "Tomb Raider I (PC)", true,
+        addIfFound(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider I (PC)", true,
                 new String[] { "DATA/TITLE.PHD", "TITLE.PHD" },
                 new String[] { "DATA/GYM.PHD", "GYM.PHD" });
-        addIfFound(result, base, "Tomb Raider I (PSX)", true,
+        addIfFound(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider I (PSX)", true,
                 new String[] { "PSXDATA/TITLE.PSX" },
                 new String[] { "PSXDATA/GYM.PSX" });
-        addIfFound(result, base, "Tomb Raider I (Saturn)", true,
+        addIfFound(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider I (Saturn)", true,
                 new String[] { "DATA/TITLE.SAT" },
                 new String[] { "DATA/GYM.SAT" });
-        addIfFound(result, base, "Tomb Raider II (PC)", true,
+        addIfFound(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider II (PC)", true,
                 new String[] { "DATA/TITLE.TR2", "data/TITLE.TR2", "title.TR2", "TITLE.TR2" },
                 new String[] { "data/ASSAULT.TR2", "DATA/ASSAULT.TR2", "assault.TR2" });
-        addIfFound(result, base, "Tomb Raider II (PSX)", true,
+        addIfFound(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider II (PSX)", true,
                 new String[] { "DATA/TITLE.PSX" },
                 new String[] { "DATA/ASSAULT.PSX" });
-        addIfFound(result, base, "Tomb Raider III (PC)", true,
+        addIfFound(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider III (PC)", true,
                 new String[] { "data/TITLE.TR2", "DATA/TITLE.TR2" },
                 new String[] { "data/JUNGLE.TR2", "DATA/JUNGLE.TR2" });
-        addIfFound(result, base, "Tomb Raider III (PSX)", true,
+        addIfFound(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider III (PSX)", true,
                 new String[] { "DATA/TITLE.PSX" },
                 new String[] { "DATA/JUNGLE.PSX" });
-        addIfFound(result, base, "Tomb Raider IV (PC)", true,
+        addIfFound(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider IV (PC)", true,
                 new String[] { "DATA/title.tr4", "data/title.tr4", "DATA/TITLE.TR4", "data/TITLE.TR4" },
                 new String[] { "data/angkor1.tr4", "DATA/angkor1.tr4" });
 
         // Standard OpenLara level/ layout
-        addDirect(result, base, "Tomb Raider I (PSX)", "level/1/TITLE.PSX", false);
-        addDirect(result, base, "Tomb Raider I (PC)", "level/1/TITLE.PHD", false);
-        addDirect(result, base, "Tomb Raider I (Saturn)", "level/1/TITLE.SAT", false);
-        addDirect(result, base, "Tomb Raider II (PC)", "level/2/TITLE.TR2", false);
-        addDirect(result, base, "Tomb Raider II (PSX)", "level/2/TITLE.PSX", false);
-        addDirect(result, base, "Tomb Raider III (PC)", "level/3/TITLE.TR2", false);
-        addDirect(result, base, "Tomb Raider III (PSX)", "level/3/TITLE.PSX", false);
-
-        return result;
+        addDirect(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider I (PSX)", "level/1/TITLE.PSX", false);
+        addDirect(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider I (PC)", "level/1/TITLE.PHD", false);
+        addDirect(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider I (Saturn)", "level/1/TITLE.SAT", false);
+        addDirect(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider II (PC)", "level/2/TITLE.TR2", false);
+        addDirect(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider II (PSX)", "level/2/TITLE.PSX", false);
+        addDirect(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider III (PC)", "level/3/TITLE.TR2", false);
+        addDirect(result, base, contentDir, folderLabel, hasAudio, hasVideo, "Tomb Raider III (PSX)", "level/3/TITLE.PSX", false);
     }
 
     private static void addIfFound(
             ScanResult result,
             File base,
+            String contentDir,
+            String folderLabel,
+            boolean hasAudio,
+            boolean hasVideo,
             String title,
             boolean useEasyStart,
             String[] titleCandidates,
@@ -216,24 +302,30 @@ final class GameFiles {
         if (probe == null) return;
         String titleFile = firstExisting(base, titleCandidates);
         if (titleFile == null) return;
-        // Avoid adding duplicate identical levelFile entries (e.g., TR2/TR3 PSX sharing DATA/TITLE.PSX).
+        // Avoid adding duplicate identical entries inside the same directory.
         for (GameEntry existing : result.games) {
-            if (existing.levelFile.equals(titleFile) && existing.useEasyStart == useEasyStart) {
+            if (existing.contentDir.equals(contentDir)
+                    && existing.levelFile.equals(titleFile)
+                    && existing.useEasyStart == useEasyStart) {
                 return;
             }
         }
-        result.games.add(new GameEntry(title, titleFile, titleFile, useEasyStart));
+        result.games.add(new GameEntry(title, folderLabel + titleFile, contentDir, folderLabel, titleFile, useEasyStart, hasAudio, hasVideo));
     }
 
     private static void addDirect(
             ScanResult result,
             File base,
+            String contentDir,
+            String folderLabel,
+            boolean hasAudio,
+            boolean hasVideo,
             String title,
             String relPath,
             boolean useEasyStart
     ) {
         if (hasFile(base, relPath)) {
-            result.games.add(new GameEntry(title, relPath, relPath, useEasyStart));
+            result.games.add(new GameEntry(title, folderLabel + relPath, contentDir, folderLabel, relPath, useEasyStart, hasAudio, hasVideo));
         }
     }
 
@@ -252,9 +344,11 @@ final class GameFiles {
     static void setSelectedGame(Context context, GameEntry entry) {
         SharedPreferences.Editor editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
         if (entry != null) {
+            editor.putString(KEY_SELECTED_CONTENT_DIR, entry.contentDir);
             editor.putString(KEY_SELECTED_LEVEL, entry.levelFile);
             editor.putBoolean(KEY_SELECTED_EASY_START, entry.useEasyStart);
         } else {
+            editor.remove(KEY_SELECTED_CONTENT_DIR);
             editor.remove(KEY_SELECTED_LEVEL);
             editor.remove(KEY_SELECTED_EASY_START);
         }
@@ -264,9 +358,19 @@ final class GameFiles {
     static GameEntry getSelectedGame(Context context, ScanResult scan) {
         if (scan == null || !scan.hasAnyGame()) return null;
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String savedDir = prefs.getString(KEY_SELECTED_CONTENT_DIR, null);
         String savedLevel = prefs.getString(KEY_SELECTED_LEVEL, null);
         boolean savedEasy = prefs.getBoolean(KEY_SELECTED_EASY_START, true);
         if (savedLevel != null) {
+            if (savedDir != null) {
+                for (GameEntry entry : scan.games) {
+                    if (entry.contentDir.equals(savedDir)
+                            && entry.levelFile.equals(savedLevel)
+                            && entry.useEasyStart == savedEasy) {
+                        return entry;
+                    }
+                }
+            }
             for (GameEntry entry : scan.games) {
                 if (entry.levelFile.equals(savedLevel) && entry.useEasyStart == savedEasy) {
                     return entry;

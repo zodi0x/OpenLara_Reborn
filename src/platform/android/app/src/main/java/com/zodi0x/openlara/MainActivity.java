@@ -130,17 +130,26 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
 
         try {
             GameFiles.ensureGameDir();
+            String contentDir = getIntent().getStringExtra(GameFiles.EXTRA_CONTENT_DIR);
             String levelFile = getIntent().getStringExtra(GameFiles.EXTRA_LEVEL_FILE);
             boolean useEasyStart = getIntent().getBooleanExtra(GameFiles.EXTRA_USE_EASY_START, true);
-            if (levelFile == null || levelFile.isEmpty()) {
+            if (levelFile == null || levelFile.isEmpty() || contentDir == null || contentDir.isEmpty()) {
                 GameFiles.GameEntry entry = GameFiles.getSelectedGame(this, GameFiles.scan(GameFiles.getGameDir()));
                 if (entry != null) {
+                    contentDir = entry.contentDir;
                     levelFile = entry.levelFile;
                     useEasyStart = entry.useEasyStart;
                 }
             }
+            String resolvedContentDir = GameFiles.getGameDirPathWithSlash();
+            if (contentDir != null && !contentDir.isEmpty()) {
+                java.io.File candidate = new java.io.File(contentDir);
+                if (candidate.isDirectory() && GameFiles.isInsideGameDir(candidate)) {
+                    resolvedContentDir = GameFiles.withTrailingSlash(candidate.getAbsolutePath());
+                }
+            }
             wrapper.onCreate(
-                    GameFiles.getGameDirPathWithSlash(),
+                    resolvedContentDir,
                     getCacheDir().getAbsolutePath() + "/",
                     levelFile,
                     useEasyStart);

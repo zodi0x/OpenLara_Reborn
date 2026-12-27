@@ -2,9 +2,11 @@ package com.zodi0x.openlara;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
@@ -48,6 +50,7 @@ public class SetupActivity extends Activity {
     private ExecutorService executor;
     private volatile boolean importing = false;
     private GameFiles.GameEntry selectedGame;
+    private File pendingImportDir;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -115,7 +118,7 @@ public class SetupActivity extends Activity {
                     return;
                 }
                 if (GameFiles.createStandardSubfolders()) {
-                    Toast.makeText(SetupActivity.this, "Created level/1, level/2, level/3, audio, video", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(SetupActivity.this, "Created TR1, TR2, TR3, TR4 folders", Toast.LENGTH_SHORT).show();
                 } else {
                     Toast.makeText(SetupActivity.this, "Could not create all subfolders", Toast.LENGTH_LONG).show();
                 }
@@ -141,13 +144,7 @@ public class SetupActivity extends Activity {
                     Toast.makeText(SetupActivity.this, "Grant storage access first", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                try {
-                    startActivityForResult(intent, REQ_IMPORT_FOLDER);
-                } catch (Exception e) {
-                    Toast.makeText(SetupActivity.this, "No folder picker available on this device", Toast.LENGTH_LONG).show();
-                }
+                showImportDestinationDialog(false);
             }
         });
 
@@ -158,19 +155,7 @@ public class SetupActivity extends Activity {
                     Toast.makeText(SetupActivity.this, "Grant storage access first", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/zip");
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
-                        "application/zip",
-                        "application/x-zip-compressed"
-                });
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                try {
-                    startActivityForResult(intent, REQ_IMPORT_ZIP);
-                } catch (Exception e) {
-                    Toast.makeText(SetupActivity.this, "No file picker available on this device", Toast.LENGTH_LONG).show();
-                }
+                showImportDestinationDialog(true);
             }
         });
 
@@ -253,24 +238,69 @@ public class SetupActivity extends Activity {
         }
     }
 
+    private void showImportDestinationDialog(final boolean isZip) {
+        final String[] options = new String[GameFiles.GAME_SUBFOLDERS.length + 1];
+        options[0] = GameFiles.FOLDER_NAME + "/ (root)";
+        for (int i = 0; i < GameFiles.GAME_SUBFOLDERS.length; i++) {
+            options[i + 1] = GameFiles.FOLDER_NAME + "/" + GameFiles.GAME_SUBFOLDERS[i] + "/";
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle(isZip ? "Extract ZIP into…" : "Copy folder into…")
+                .setItems(options, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        File root = GameFiles.getGameDir();
+                        pendingImportDir = (which == 0) ? root : new File(root, GameFiles.GAME_SUBFOLDERS[which - 1]);
+                        if (isZip) {
+                            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent.setType("application/zip");
+                            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                                    "application/zip",
+                                    "application/x-zip-compressed"
+                            });
+                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            try {
+                                startActivityForResult(intent, REQ_IMPORT_ZIP);
+                            } catch (Exception e) {
+                                Toast.makeText(SetupActivity.this, "No file picker available on this device", Toast.LENGTH_LONG).show();
+                            }
+                        } else {
+                            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            try {
+                                startActivityForResult(intent, REQ_IMPORT_FOLDER);
+                            } catch (Exception e) {
+                                Toast.makeText(SetupActivity.this, "No folder picker available on this device", Toast.LENGTH_LONG).show();
+                            }
+                        }
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+            File targetDir = pendingImportDir != null ? pendingImportDir : GameFiles.getGameDir();
+            pendingImportDir = null;
             if (requestCode == REQ_IMPORT_FOLDER) {
-                startFolderImport(data.getData());
+                startFolderImport(data.getData(), targetDir);
             } else if (requestCode == REQ_IMPORT_ZIP) {
-                startZipImport(data.getData());
+                startZipImport(data.getData(), targetDir);
             }
         }
     }
 
-    private void startZipImport(final Uri zipUri) {
+    private void startZipImport(final Uri zipUri, final File targetDir) {
         if (importing) return;
         importing = true;
         setImportControlsEnabled(false);
         txtImportStatus.setVisibility(View.VISIBLE);
-        txtImportStatus.setText("Extracting ZIP to " + GameFiles.getGameDirPath() + "…");
+        txtImportStatus.setText("Extracting ZIP to " + targetDir.getAbsolutePath() + "…");
 
         if (executor == null) {
             executor = Executors.newSingleThreadExecutor();
@@ -282,7 +312,7 @@ public class SetupActivity extends Activity {
                     final int total = GameFiles.extractZip(
                             SetupActivity.this,
                             zipUri,
-                            GameFiles.getGameDir(),
+                            targetDir,
                             new GameFiles.ImportProgress() {
                                 @Override
                                 public void onProgress(final int copiedFiles, final String currentFile) {
@@ -302,7 +332,7 @@ public class SetupActivity extends Activity {
                         public void run() {
                             importing = false;
                             setImportControlsEnabled(true);
-                            txtImportStatus.setText("ZIP import complete (" + total + " file(s) extracted).");
+                            txtImportStatus.setText("ZIP import complete (" + total + " file(s) extracted to " + targetDir.getName() + "/).");
                             refreshState();
                         }
                     });
@@ -321,12 +351,12 @@ public class SetupActivity extends Activity {
         });
     }
 
-    private void startFolderImport(final Uri treeUri) {
+    private void startFolderImport(final Uri treeUri, final File targetDir) {
         if (importing) return;
         importing = true;
         setImportControlsEnabled(false);
         txtImportStatus.setVisibility(View.VISIBLE);
-        txtImportStatus.setText("Copying files to " + GameFiles.getGameDirPath() + "…");
+        txtImportStatus.setText("Copying files to " + targetDir.getAbsolutePath() + "…");
 
         if (executor == null) {
             executor = Executors.newSingleThreadExecutor();
@@ -338,7 +368,7 @@ public class SetupActivity extends Activity {
                     final int total = GameFiles.copyTree(
                             SetupActivity.this,
                             treeUri,
-                            GameFiles.getGameDir(),
+                            targetDir,
                             new GameFiles.ImportProgress() {
                                 @Override
                                 public void onProgress(final int copiedFiles, final String currentFile) {
@@ -358,7 +388,7 @@ public class SetupActivity extends Activity {
                         public void run() {
                             importing = false;
                             setImportControlsEnabled(true);
-                            txtImportStatus.setText("Import complete (" + total + " file(s) copied).");
+                            txtImportStatus.setText("Import complete (" + total + " file(s) copied to " + targetDir.getName() + "/).");
                             refreshState();
                         }
                     });
@@ -410,9 +440,7 @@ public class SetupActivity extends Activity {
         gamePickerList.setVisibility(View.VISIBLE);
         for (int i = 0; i < games.size(); i++) {
             final GameFiles.GameEntry entry = games.get(i);
-            final boolean isSelected = selectedGame != null
-                    && selectedGame.levelFile.equals(entry.levelFile)
-                    && selectedGame.useEasyStart == entry.useEasyStart;
+            final boolean isSelected = entry.sameAs(selectedGame);
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -440,8 +468,12 @@ public class SetupActivity extends Activity {
             title.setTypeface(null, android.graphics.Typeface.BOLD);
             textCol.addView(title);
 
+            StringBuilder detailText = new StringBuilder(entry.detail);
+            if (entry.hasAudio) detailText.append(" • audio/ ✓");
+            if (entry.hasVideo) detailText.append(" • video/ ✓");
+
             TextView detail = new TextView(this);
-            detail.setText(entry.detail);
+            detail.setText(detailText.toString());
             detail.setTextColor(getResources().getColor(R.color.text_secondary));
             detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             detail.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -514,13 +546,6 @@ public class SetupActivity extends Activity {
             } else {
                 sb.append("Ready to launch:");
             }
-            if (scan.hasAudio || scan.hasVideo) {
-                sb.append("  (");
-                if (scan.hasAudio) sb.append("audio/ ✓");
-                if (scan.hasAudio && scan.hasVideo) sb.append(" • ");
-                if (scan.hasVideo) sb.append("video/ ✓");
-                sb.append(")");
-            }
             renderGamePicker(scan.games);
         } else if (scan.fileCount > 0) {
             selectedGame = null;
@@ -534,9 +559,9 @@ public class SetupActivity extends Activity {
             gamePickerList.setVisibility(View.GONE);
             btnStartGame.setText(R.string.btn_start_game);
             sb.append("The OpenLara folder is empty.\n\n")
-              .append("Paste your game files into:\n")
+              .append("Put each game in its own subfolder (e.g., TR1/, TR2/, TR3/, TR4/) inside:\n")
               .append(GameFiles.getGameDirPath())
-              .append("\nor tap \"Import Folder…\" above, then press Rescan.");
+              .append("\nor use \"Import Folder…\" / \"Import ZIP Archive…\" above, then press Rescan.");
         }
         txtScanSummary.setText(sb.toString().trim());
         btnStartGame.setEnabled(scan.hasAnyGame() && !importing);
@@ -545,6 +570,7 @@ public class SetupActivity extends Activity {
     private void launchGame(GameFiles.GameEntry entry) {
         Intent intent = new Intent(this, MainActivity.class);
         if (entry != null) {
+            intent.putExtra(GameFiles.EXTRA_CONTENT_DIR, entry.contentDir);
             intent.putExtra(GameFiles.EXTRA_LEVEL_FILE, entry.levelFile);
             intent.putExtra(GameFiles.EXTRA_USE_EASY_START, entry.useEasyStart);
         }
