@@ -1,5 +1,6 @@
 package com.zodi0x.openlara;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -7,10 +8,15 @@ import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
+import android.hardware.input.InputManager;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -24,10 +30,14 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
-public class MainActivity extends Activity implements OnTouchListener, OnKeyListener, OnGenericMotionListener {
+public class MainActivity extends Activity implements OnTouchListener, OnKeyListener, OnGenericMotionListener, InputManager.InputDeviceListener {
+    static final int MAX_JOYSTICKS = 4;
+
     private GLSurfaceView glSurfaceView;
     private Wrapper wrapper;
-    private ArrayList<Integer> joyList = new ArrayList<>();
+    private InputManager inputManager;
+    private final int[] joyDeviceIds = { -1, -1, -1, -1 };
+    private final float[] lastVibe = { 0f, 0f, 0f, 0f };
 
     private void applyImmersiveMode() {
         Window window = getWindow();
@@ -114,7 +124,7 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
         view.setEGLContextClientVersion(3);
         view.setEGLConfigChooser(8, 8, 8, 8, 16, 8);
         view.setPreserveEGLContextOnPause(true);
-        view.setRenderer(wrapper = new Wrapper());
+        view.setRenderer(wrapper = new Wrapper(this));
 
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
@@ -127,6 +137,12 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
         applyImmersiveMode();
 
         glSurfaceView = view;
+
+        inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
+        if (inputManager != null) {
+            syncConnectedControllers();
+            inputManager.registerInputDeviceListener(this, null);
+        }
 
         try {
             GameFiles.ensureGameDir();
@@ -161,6 +177,11 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
 
     @Override
     protected void onDestroy() {
+        stopAllVibration();
+        if (inputManager != null) {
+            inputManager.unregisterInputDeviceListener(this);
+            inputManager = null;
+        }
         if (wrapper != null) {
             wrapper.onDestroy();
         }
@@ -169,6 +190,7 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
 
     @Override
     protected void onPause() {
+        stopAllVibration();
         if (wrapper != null) {
             wrapper.onPause();
         }
@@ -181,6 +203,9 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
     @Override
     protected void onResume() {
         super.onResume();
+        if (inputManager != null) {
+            syncConnectedControllers();
+        }
         if (glSurfaceView != null) {
             glSurfaceView.onResume();
         }
@@ -209,6 +234,12 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
                 state = type == MotionEvent.ACTION_POINTER_DOWN ? 2 : 1;
                 wrapper.onTouch(event.getPointerId(i), state, event.getX(i), event.getY(i));
                 break;
+            case MotionEvent.ACTION_CANCEL :
+                // Release every active pointer so system gestures never leave buttons stuck.
+                for (int p = 0; p < event.getPointerCount(); p++)
+                    wrapper.onTouch(event.getPointerId(p), 1, event.getX(p), event.getY(p));
+                wrapper.requestCancelTouches();
+                break;
         }
         return true;
     }
@@ -217,13 +248,148 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
         return (src & (InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK)) != 0;
     }
 
-    int getJoyIndex(int joyId) {
-        int joyIndex = joyList.indexOf(joyId);
-        if (joyIndex == -1) {
-            joyIndex = joyList.size();
-            joyList.add(joyId);
+    private boolean isControllerDevice(InputDevice device) {
+        if (device == null || device.isVirtual()) return false;
+        int src = device.getSources();
+        return isGamepad(src);
+    }
+
+    private void syncConnectedControllers() {
+        for (int deviceId : InputDevice.getDeviceIds()) {
+            InputDevice device = InputDevice.getDevice(deviceId);
+            if (isControllerDevice(device)) {
+                assignJoySlot(deviceId);
+            }
         }
-        return joyIndex;
+    }
+
+    private int assignJoySlot(int deviceId) {
+        synchronized (joyDeviceIds) {
+            for (int i = 0; i < MAX_JOYSTICKS; i++) {
+                if (joyDeviceIds[i] == deviceId) return i;
+            }
+            for (int i = 0; i < MAX_JOYSTICKS; i++) {
+                if (joyDeviceIds[i] == -1) {
+                    joyDeviceIds[i] = deviceId;
+                    if (wrapper != null) wrapper.setJoyConnected(i, true);
+                    return i;
+                }
+            }
+            return -1;
+        }
+    }
+
+    int getJoyIndex(int deviceId) {
+        return assignJoySlot(deviceId);
+    }
+
+    @Override
+    public void onInputDeviceAdded(int deviceId) {
+        InputDevice device = InputDevice.getDevice(deviceId);
+        if (isControllerDevice(device)) {
+            assignJoySlot(deviceId);
+        }
+    }
+
+    @Override
+    public void onInputDeviceRemoved(int deviceId) {
+        int slot = -1;
+        synchronized (joyDeviceIds) {
+            for (int i = 0; i < MAX_JOYSTICKS; i++) {
+                if (joyDeviceIds[i] == deviceId) {
+                    joyDeviceIds[i] = -1;
+                    slot = i;
+                    break;
+                }
+            }
+        }
+        if (slot != -1) {
+            lastVibe[slot] = 0f;
+            if (wrapper != null) wrapper.setJoyConnected(slot, false);
+        }
+    }
+
+    @Override
+    public void onInputDeviceChanged(int deviceId) {
+        // No-op
+    }
+
+    private Vibrator getVibratorForSlot(int index) {
+        int deviceId = -1;
+        synchronized (joyDeviceIds) {
+            if (index >= 0 && index < MAX_JOYSTICKS) {
+                deviceId = joyDeviceIds[index];
+            }
+        }
+        if (deviceId != -1) {
+            InputDevice device = InputDevice.getDevice(deviceId);
+            if (device != null) {
+                Vibrator devVib;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    VibratorManager vm = device.getVibratorManager();
+                    devVib = vm != null ? vm.getDefaultVibrator() : null;
+                } else {
+                    devVib = device.getVibrator();
+                }
+                if (devVib != null && devVib.hasVibrator()) {
+                    return devVib;
+                }
+            }
+        }
+        // Fallback to phone haptic motor only for player 1.
+        if (index == 0) {
+            Vibrator sysVib;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                sysVib = vm != null ? vm.getDefaultVibrator() : null;
+            } else {
+                sysVib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (sysVib != null && sysVib.hasVibrator()) {
+                return sysVib;
+            }
+        }
+        return null;
+    }
+
+    void vibrateController(int index, float left, float right) {
+        if (index < 0 || index >= MAX_JOYSTICKS) return;
+        float intensity = Math.max(0f, Math.min(1f, Math.max(left, right)));
+        if (Math.abs(intensity - lastVibe[index]) < 0.05f && (intensity <= 0.01f) == (lastVibe[index] <= 0.01f)) {
+            return;
+        }
+        lastVibe[index] = intensity;
+
+        try {
+            Vibrator vib = getVibratorForSlot(index);
+            if (vib == null) return;
+            if (intensity <= 0.01f) {
+                vib.cancel();
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                int amp = Math.max(1, Math.min(255, Math.round(intensity * 255f)));
+                vib.vibrate(VibrationEffect.createOneShot(120, amp));
+            } else {
+                vib.vibrate(120);
+            }
+        } catch (Exception ignored) {
+            // Avoid crashing if a Bluetooth controller disconnects mid-rumble.
+        }
+    }
+
+    private void stopAllVibration() {
+        for (int i = 0; i < MAX_JOYSTICKS; i++) {
+            lastVibe[i] = 0f;
+            try {
+                Vibrator vib = getVibratorForSlot(i);
+                if (vib != null) vib.cancel();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static boolean hasAxis(InputDevice device, int axis) {
+        return device.getMotionRange(axis, InputDevice.SOURCE_JOYSTICK) != null
+                || device.getMotionRange(axis, InputDevice.SOURCE_GAMEPAD) != null;
     }
 
     @Override
@@ -234,18 +400,34 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
 
         if (isGamepad(src)) {
             int index = getJoyIndex(event.getDeviceId());
-        // axis
+            if (index < 0) return false;
+
+            // sticks
             wrapper.onTouch(index, -3, event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y));
             wrapper.onTouch(index, -4, event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ));
 
-        // d-pad
+            // analog triggers (L2 / R2) — handle Xbox, DualSense, and 8BitDo axis mappings
+            if (hasAxis(device, MotionEvent.AXIS_LTRIGGER) || hasAxis(device, MotionEvent.AXIS_BRAKE)) {
+                float lt = Math.max(
+                        event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+                        event.getAxisValue(MotionEvent.AXIS_BRAKE));
+                wrapper.onTouch(index, -5, lt, 0);
+            }
+            if (hasAxis(device, MotionEvent.AXIS_RTRIGGER) || hasAxis(device, MotionEvent.AXIS_GAS)) {
+                float rt = Math.max(
+                        event.getAxisValue(MotionEvent.AXIS_RTRIGGER),
+                        event.getAxisValue(MotionEvent.AXIS_GAS));
+                wrapper.onTouch(index, -6, rt, 0);
+            }
+
+            // d-pad hat axes
             if ((src & InputDevice.SOURCE_DPAD) != InputDevice.SOURCE_DPAD) {
                 float dx = event.getAxisValue(MotionEvent.AXIS_HAT_X);
                 float dy = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
-                wrapper.onTouch(index, dx >  0.9 ? -2 : -1, -14, 0);
-                wrapper.onTouch(index, dy < -0.9 ? -2 : -1, -15, 0);
-                wrapper.onTouch(index, dy >  0.9 ? -2 : -1, -16, 0);
-                wrapper.onTouch(index, dx < -0.9 ? -2 : -1, -13, 0);
+                wrapper.onTouch(index, dx >  0.5f ? -2 : -1, -14, 0);
+                wrapper.onTouch(index, dy < -0.5f ? -2 : -1, -15, 0);
+                wrapper.onTouch(index, dy >  0.5f ? -2 : -1, -16, 0);
+                wrapper.onTouch(index, dx < -0.5f ? -2 : -1, -13, 0);
             }
         }
 
@@ -254,6 +436,14 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
 
     @Override
     public boolean onKey(View v, int keyCode, KeyEvent event) {
+        int action = event.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) {
+            return false;
+        }
+        if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0) {
+            return true;
+        }
+
         int btn;
 
         switch (keyCode) {
@@ -280,9 +470,13 @@ public class MainActivity extends Activity implements OnTouchListener, OnKeyList
             default                             : btn = keyCode;
         }
 
-        boolean isDown = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean isDown = action == KeyEvent.ACTION_DOWN;
         InputDevice device = event.getDevice();
-        int index = (btn < 0 && device != null) ? getJoyIndex(device.getId()) : 0;
+        int index = 0;
+        if (btn < 0 && device != null) {
+            index = getJoyIndex(device.getId());
+            if (index < 0) return false;
+        }
         wrapper.onTouch(index, isDown ? -2 : -1, btn, 0);
         return true;
     }
@@ -313,14 +507,32 @@ class Wrapper implements GLSurfaceView.Renderer {
     public static native void nativeFrameEnd();
     public static native void nativeFrameRender();
     public static native void nativeTouch(int id, int state, float x, float y);
+    public static native void nativeJoyConnected(int index, boolean connected);
+    public static native void nativeCancelTouches();
     public static native void nativeSoundState(boolean active);
 
+    private final WeakReference<MainActivity> activityRef;
     volatile boolean ready = false;
     private String contentDir;
     private String cacheDir;
     private String levelFile;
     private boolean useEasyStart = true;
-    private ArrayList<Touch> touch = new ArrayList<>();
+    private final ArrayList<Touch> touch = new ArrayList<>();
+    private final boolean[] joyConnected = { false, false, false, false };
+    private final boolean[] joyDirty = { false, false, false, false };
+    private boolean cancelTouchesPending = false;
+
+    Wrapper(MainActivity activity) {
+        this.activityRef = new WeakReference<>(activity);
+    }
+
+    // Invoked from native osJoyVibrate()
+    public void onVibrate(int index, float left, float right) {
+        MainActivity activity = activityRef.get();
+        if (activity != null) {
+            activity.vibrateController(index, left, right);
+        }
+    }
 
     void onCreate(String contentDir, String cacheDir, String levelFile, boolean useEasyStart) {
         this.contentDir   = contentDir;
@@ -337,6 +549,10 @@ class Wrapper implements GLSurfaceView.Renderer {
     }
 
     void onPause() {
+        synchronized (this) {
+            touch.clear();
+            cancelTouchesPending = true;
+        }
         if (ready) {
             nativeSoundState(false);
         }
@@ -352,6 +568,20 @@ class Wrapper implements GLSurfaceView.Renderer {
     void onTouch(int id, int state, float x, float y) {
         synchronized (this) {
             touch.add(new Touch(id, state, x, y));
+        }
+    }
+
+    void requestCancelTouches() {
+        synchronized (this) {
+            cancelTouchesPending = true;
+        }
+    }
+
+    void setJoyConnected(int index, boolean connected) {
+        if (index < 0 || index >= MainActivity.MAX_JOYSTICKS) return;
+        synchronized (this) {
+            joyConnected[index] = connected;
+            joyDirty[index] = true;
         }
     }
 
@@ -398,6 +628,12 @@ class Wrapper implements GLSurfaceView.Renderer {
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
         if (!ready) {
+            synchronized (this) {
+                for (int i = 0; i < MainActivity.MAX_JOYSTICKS; i++) {
+                    nativeJoyConnected(i, joyConnected[i]);
+                    joyDirty[i] = false;
+                }
+            }
             nativeInit(contentDir, cacheDir, getLanguage(), levelFile, useEasyStart);
             nativeSoundState(true);
             ready = true;
@@ -407,11 +643,21 @@ class Wrapper implements GLSurfaceView.Renderer {
     @Override
     public void onDrawFrame(GL10 gl) {
         synchronized (this) {
+            for (int i = 0; i < MainActivity.MAX_JOYSTICKS; i++) {
+                if (joyDirty[i]) {
+                    nativeJoyConnected(i, joyConnected[i]);
+                    joyDirty[i] = false;
+                }
+            }
             for (int i = 0; i < touch.size(); i++) {
                 Touch t = touch.get(i);
                 nativeTouch(t.id, t.state, t.x, t.y);
             }
             touch.clear();
+            if (cancelTouchesPending) {
+                nativeCancelTouches();
+                cancelTouchesPending = false;
+            }
         }
 
         nativeUpdate();

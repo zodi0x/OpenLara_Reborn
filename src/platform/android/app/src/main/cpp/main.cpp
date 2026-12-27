@@ -106,17 +106,59 @@ void sndFree() {
 
 
 // joystick
+JavaVM    *gJvm           = NULL;
+jobject    gWrapper       = NULL;
+jmethodID  gVibrateMethod = NULL;
+bool       gJoyConnected[INPUT_JOY_COUNT] = { false, false, false, false };
+
 bool osJoyReady(int index) {
-    return index == 0;
+    if (index < 0 || index >= INPUT_JOY_COUNT) return false;
+    return gJoyConnected[index];
 }
 
 void osJoyVibrate(int index, float L, float R) {
-    //
+    if (!gJvm || !gWrapper || !gVibrateMethod) return;
+    if (index < 0 || index >= INPUT_JOY_COUNT) return;
+
+    JNIEnv *env = NULL;
+    bool attached = false;
+    jint res = gJvm->GetEnv((void**)&env, JNI_VERSION_1_6);
+    if (res == JNI_EDETACHED) {
+        if (gJvm->AttachCurrentThread(&env, NULL) != JNI_OK || !env) return;
+        attached = true;
+    } else if (res != JNI_OK || !env) {
+        return;
+    }
+
+    float l = L < 0.0f ? 0.0f : (L > 1.0f ? 1.0f : L);
+    float r = R < 0.0f ? 0.0f : (R > 1.0f ? 1.0f : R);
+    env->CallVoidMethod(gWrapper, gVibrateMethod, (jint)index, (jfloat)l, (jfloat)r);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+
+    if (attached) {
+        gJvm->DetachCurrentThread();
+    }
 }
 
 extern "C" {
 
 JNI_METHOD(void, nativeInit)(JNIEnv* env, jobject obj, jstring jcontentDir, jstring jcacheDir, jint langId, jstring jlevelFile, jboolean juseEasyStart) {
+    env->GetJavaVM(&gJvm);
+    if (gWrapper) {
+        env->DeleteGlobalRef(gWrapper);
+        gWrapper = NULL;
+    }
+    gWrapper = env->NewGlobalRef(obj);
+    jclass cls = env->GetObjectClass(obj);
+    gVibrateMethod = cls ? env->GetMethodID(cls, "onVibrate", "(IFF)V") : NULL;
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        gVibrateMethod = NULL;
+    }
+    if (cls) env->DeleteLocalRef(cls);
+
     timeval t;
     gettimeofday(&t, NULL);
     startTime = t.tv_sec;	
@@ -153,9 +195,14 @@ JNI_METHOD(void, nativeInit)(JNIEnv* env, jobject obj, jstring jcontentDir, jstr
     }
 }
 
-JNI_METHOD(void, nativeFree)(JNIEnv* env) {
+JNI_METHOD(void, nativeFree)(JNIEnv* env, jobject obj) {
     Game::deinit();
     sndFree();
+    if (gWrapper) {
+        env->DeleteGlobalRef(gWrapper);
+        gWrapper = NULL;
+    }
+    gVibrateMethod = NULL;
 }
 
 JNI_METHOD(void, nativeReset)(JNIEnv* env) {
@@ -194,7 +241,11 @@ JNI_METHOD(void, nativeResize)(JNIEnv* env, jobject obj, jint x, jint y, jint w,
 }
 
 float DeadZone(float x) {
-    return x = fabsf(x) < 0.2f ? 0.0f : x;
+    return fabsf(x) < 0.2f ? 0.0f : x;
+}
+
+float TriggerDeadZone(float x) {
+    return x < 0.05f ? 0.0f : (x > 1.0f ? 1.0f : x);
 }
 
 InputKey keyToInputKey(int code) {
@@ -205,24 +256,52 @@ InputKey keyToInputKey(int code) {
         42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
     };
 
-    for (int i = 0; i < sizeof(codes) / sizeof(codes[0]); i++)
+    for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++)
         if (codes[i] == code)
             return (InputKey)(ikLeft + i);
     return ikNone;
 }
 
+JNI_METHOD(void, nativeJoyConnected)(JNIEnv* env, jobject obj, jint index, jboolean connected) {
+    if (index < 0 || index >= INPUT_JOY_COUNT) return;
+    bool isConn = (connected != JNI_FALSE);
+    gJoyConnected[index] = isConn;
+    if (!isConn) {
+        Input::setJoyPos(index, jkL, vec2(0.0f, 0.0f));
+        Input::setJoyPos(index, jkR, vec2(0.0f, 0.0f));
+        Input::setJoyPos(index, jkLT, vec2(0.0f, 0.0f));
+        Input::setJoyPos(index, jkRT, vec2(0.0f, 0.0f));
+        for (int k = jkA; k < jkMAX; k++) {
+            Input::setJoyDown(index, JoyKey(k), false);
+        }
+    }
+}
+
+JNI_METHOD(void, nativeCancelTouches)(JNIEnv* env, jobject obj) {
+    for (int i = 0; i < 6; i++) {
+        Input::setDown(InputKey(ikTouchA + i), false);
+    }
+}
+
 JNI_METHOD(void, nativeTouch)(JNIEnv* env, jobject obj, jint id, jint state, jfloat x, jfloat y) {
 // gamepad / keyboard
     if (state < 0) {
+        if (state <= -3 && (id < 0 || id >= INPUT_JOY_COUNT)) return;
         switch (state) {
-            case -3 : Input::setJoyPos(id, jkL, vec2(DeadZone(x), DeadZone(y))); break;
-            case -4 : Input::setJoyPos(id, jkR, vec2(DeadZone(x), DeadZone(y))); break;
+            case -3 : Input::setJoyPos(id, jkL,  vec2(DeadZone(x), DeadZone(y))); break;
+            case -4 : Input::setJoyPos(id, jkR,  vec2(DeadZone(x), DeadZone(y))); break;
+            case -5 : Input::setJoyPos(id, jkLT, vec2(TriggerDeadZone(x), 0.0f)); break;
+            case -6 : Input::setJoyPos(id, jkRT, vec2(TriggerDeadZone(x), 0.0f)); break;
             default : {
                 int btn = int(x);
-                if (btn < 0)
-                    Input::setJoyDown(id, JoyKey(jkNone - btn), state != -1);
-                else
+                if (btn < 0) {
+                    if (id < 0 || id >= INPUT_JOY_COUNT) return;
+                    int joyKey = jkNone - btn;
+                    if (joyKey > jkNone && joyKey < jkMAX)
+                        Input::setJoyDown(id, JoyKey(joyKey), state != -1);
+                } else {
                     Input::setDown(keyToInputKey(btn), state != -1);
+                }
             }
         }
         return;
